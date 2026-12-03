@@ -1,0 +1,9 @@
+fastapi>=0.110
+uvicorn[standard]>=0.29
+python-multipart>=0.0.9
+faster-whisper>=1.0.3
+
+# --- Опционально: ускорение распознавания на NVIDIA GPU (CUDA 12 + cuDNN 9) ---
+# Раскомментируйте, если у вас нет установленных системно CUDA Toolkit / cuDNN:
+# nvidia-cublas-cu12
+# nvidia-cudnn-cu12==9.*

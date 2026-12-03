@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="ru" class="h-full">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Split Shorts Studio</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style type="text/tailwindcss">
+    @layer components {
+      .panel      { @apply border-b border-white/5 px-4 py-4; }
+      .panel-title{ @apply text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-500 mb-3 flex items-center justify-between; }
+      .label      { @apply text-xs text-zinc-400 mb-1.5 flex items-center justify-between; }
+      .field      { @apply w-full bg-[#151922] border border-white/10 rounded-md px-2.5 py-1.5 text-sm text-zinc-100 outline-none focus:border-fuchsia-500/70 focus:ring-2 focus:ring-fuchsia-500/20 transition; }
+      .btn-primary{ @apply inline-flex items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition disabled:opacity-40 disabled:cursor-not-allowed bg-gradient-to-r from-fuchsia-600 to-violet-600 hover:from-fuchsia-500 hover:to-violet-500 text-white shadow-lg shadow-fuchsia-900/30; }
+      .btn-ghost  { @apply inline-flex items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition disabled:opacity-40 disabled:cursor-not-allowed bg-white/5 hover:bg-white/10 text-zinc-200 border border-white/10; }
+      .btn-icon   { @apply inline-flex items-center justify-center w-8 h-8 rounded-md bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-300 transition shrink-0; }
+      .dropzone   { @apply relative block rounded-lg border border-dashed border-white/15 bg-[#121620] hover:border-fuchsia-500/60 hover:bg-[#161b27] transition cursor-pointer p-3; }
+      .dropzone.drag { @apply border-fuchsia-500 bg-fuchsia-500/10; }
+      .badge      { @apply inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 border; }
+      .color-field{ @apply flex items-center gap-2 bg-[#151922] border border-white/10 rounded-md px-2 py-1; }
+      .chunk-row  { @apply rounded-md border border-transparent px-2 py-1.5 hover:bg-white/[0.03]; }
+      .word-input { @apply bg-transparent border border-transparent rounded px-1 py-0.5 text-sm text-zinc-200 outline-none hover:border-white/10 focus:border-fuchsia-500/70 focus:bg-[#151922] transition; }
+      .word-input.active { @apply bg-amber-400/15 text-amber-200 border-amber-400/30; }
+      .check      { @apply flex items-center gap-2 text-xs text-zinc-300 cursor-pointer select-none; }
+    }
+  </style>
+  <style>
+    html, body { background: #0b0d12; }
+    input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 4px; border-radius: 999px; background: #262b38; outline: none; }
+    input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%; background: #e879f9; border: 2px solid #0b0d12; box-shadow: 0 0 0 1px #e879f9; cursor: pointer; }
+    input[type="range"]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: #e879f9; border: 2px solid #0b0d12; cursor: pointer; }
+    input[type="color"] { -webkit-appearance: none; border: none; width: 22px; height: 22px; padding: 0; background: none; cursor: pointer; }
+    input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+    input[type="color"]::-webkit-color-swatch { border: 1px solid rgba(255,255,255,.2); border-radius: 5px; }
+    input[type="number"]::-webkit-inner-spin-button { opacity: .4; }
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-thumb { background: #262b38; border-radius: 8px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    #subOverlay { line-height: 1.15; white-space: normal; word-wrap: break-word; padding: 0 6%; transform: translateY(-50%); }
+    #subOverlay span { display: inline-block; transform-origin: center; }
+    .spinner { width: 14px; height: 14px; border: 2px solid rgba(255,255,255,.3); border-top-color: #fff; border-radius: 50%; animation: spin .7s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .checker { background-image: linear-gradient(45deg,#11141b 25%,transparent 25%),linear-gradient(-45deg,#11141b 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#11141b 75%),linear-gradient(-45deg,transparent 75%,#11141b 75%); background-size: 20px 20px; background-position: 0 0,0 10px,10px -10px,-10px 0; }
+  </style>
+</head>
+<body class="h-full text-zinc-200 antialiased overflow-hidden font-sans">
+<div class="h-full flex flex-col">
+
+  <!-- ============================ HEADER ============================ -->
+  <header class="h-12 shrink-0 flex items-center justify-between px-4 border-b border-white/5 bg-[#0f1218]">
+    <div class="flex items-center gap-2.5">
+      <div class="w-6 h-6 rounded-md bg-gradient-to-br from-fuchsia-500 via-violet-500 to-amber-400 grid place-items-center">
+        <div class="w-3 h-[2px] bg-black/70"></div>
+      </div>
+      <span class="font-semibold tracking-tight">Split Shorts Studio</span>
+      <span class="text-xs text-zinc-500 hidden md:inline">· вертикальный монтаж с авто-субтитрами</span>
+    </div>
+    <div id="sysBadges" class="flex gap-2 text-[11px]"></div>
+  </header>
+
+  <main class="flex-1 min-h-0 grid grid-cols-[320px_minmax(0,1fr)_380px]">
+
+    <!-- ============================ LEFT ============================ -->
+    <aside class="min-h-0 overflow-y-auto border-r border-white/5 bg-[#0e1117]">
+
+      <div class="panel">
+        <div class="panel-title">Исходники</div>
+
+        <label id="dropTop" class="dropzone mb-2.5">
+          <input id="fileTop" type="file" accept="video/*,.mkv,.mov" class="hidden" />
+          <div class="flex items-start gap-3">
+            <div class="w-9 h-9 shrink-0 rounded-md bg-fuchsia-500/15 text-fuchsia-300 grid place-items-center text-xs font-bold">▲</div>
+            <div class="min-w-0 flex-1">
+              <div class="text-sm font-medium text-zinc-100">Верхнее видео</div>
+              <div id="topName" class="text-xs text-zinc-500 truncate">основное, со звуком · перетащите или выберите</div>
+              <div id="topMeta" class="text-[11px] text-zinc-500 mt-0.5"></div>
+            </div>
+          </div>
+          <div class="mt-2 h-1 rounded-full bg-white/5 overflow-hidden"><div id="topProg" class="h-full w-0 bg-fuchsia-500 transition-all"></div></div>
+        </label>
+
+        <label id="dropBottom" class="dropzone">
+          <input id="fileBottom" type="file" accept="video/*,.mkv,.mov" class="hidden" />
+          <div class="flex items-start gap-3">
+            <div class="w-9 h-9 shrink-0 rounded-md bg-sky-500/15 text-sky-300 grid place-items-center text-xs font-bold">▼</div>
+            <div class="min-w-0 flex-1">
+              <div class="text-sm font-medium text-zinc-100">Нижнее видео</div>
+              <div id="bottomName" class="text-xs text-zinc-500 truncate">фоновый геймплей, без звука</div>
+              <div id="bottomMeta" class="text-[11px] text-zinc-500 mt-0.5"></div>
+            </div>
+          </div>
+          <div class="mt-2 h-1 rounded-full bg-white/5 overflow-hidden"><div id="bottomProg" class="h-full w-0 bg-sky-500 transition-all"></div></div>
+        </label>
+      </div>
+
+      <div class="panel">
+        <div class="panel-title">Формат</div>
+        <div class="label">Разрешение</div>
+        <select id="resolution" class="field mb-4">
+          <option value="1080x1920">1080 × 1920 · 9:16</option>
+          <option value="720x1280">720 × 1280 · 9:16</option>
+          <option value="1080x1080">1080 × 1080 · 1:1</option>
+        </select>
+        <div class="label"><span>Пропорции экрана</span><span id="splitLabel" class="text-zinc-300 tabular-nums">50% / 50%</span></div>
+        <input id="split" type="range" min="20" max="80" step="1" value="50" />
+        <div class="flex justify-between text-[10px] text-zinc-600 mt-1"><span>верх меньше</span><button id="splitReset" class="hover:text-zinc-300">50/50</button><span>верх больше</span></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-title">Обрезка верхнего видео</div>
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <div class="label">Старт, сек</div>
+            <div class="flex gap-1">
+              <input id="trimStart" type="number" min="0" step="0.1" value="0" class="field tabular-nums" />
+              <button id="setStart" class="btn-icon" title="Взять текущую позицию плеера">⌖</button>
+            </div>
+          </div>
+          <div>
+            <div class="label">Конец, сек</div>
+            <div class="flex gap-1">
+              <input id="trimEnd" type="number" min="0" step="0.1" value="0" class="field tabular-nums" />
+              <button id="setEnd" class="btn-icon" title="Взять текущую позицию плеера">⌖</button>
+            </div>
+          </div>
+        </div>
+        <div id="clipInfo" class="text-[11px] text-zinc-500 mt-2">Загрузите верхнее видео</div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-title">Стиль субтитров</div>
+
+        <div class="label">Шрифт</div>
+        <select id="font" class="field mb-3"></select>
+
+        <div class="label"><span>Размер</span><span id="fontSizeVal" class="text-zinc-300 tabular-nums">80</span></div>
+        <input id="fontSize" type="range" min="24" max="180" step="1" value="80" class="mb-3" />
+
+        <div class="grid grid-cols-2 gap-2 mb-3">
+          <div>
+            <div class="label">Текст</div>
+            <label class="color-field"><input id="colorText" type="color" value="#ffffff" /><span id="colorTextVal" class="text-xs text-zinc-400 font-mono">#FFFFFF</span></label>
+          </div>
+          <div>
+            <div class="label">Активное слово</div>
+            <label class="color-field"><input id="colorActive" type="color" value="#ffd400" /><span id="colorActiveVal" class="text-xs text-zinc-400 font-mono">#FFD400</span></label>
+          </div>
+          <div>
+            <div class="label">Обводка</div>
+            <label class="color-field"><input id="colorOutline" type="color" value="#000000" /><span id="colorOutlineVal" class="text-xs text-zinc-400 font-mono">#000000</span></label>
+          </div>
+          <div>
+            <div class="label"><span>Толщина</span><span id="outlineWidthVal" class="text-zinc-300 tabular-nums">5</span></div>
+            <input id="outlineWidth" type="range" min="0" max="20" step="0.5" value="5" class="mt-3" />
+          </div>
+        </div>
+
+        <div class="label">Позиция по вертикали</div>
+        <div id="positionGroup" class="grid grid-cols-3 gap-1 p-1 rounded-md bg-[#151922] border border-white/10 mb-3 text-xs">
+          <button data-pos="top" class="rounded py-1.5">Сверху</button>
+          <button data-pos="center" class="rounded py-1.5">На стыке</button>
+          <button data-pos="bottom" class="rounded py-1.5">Снизу</button>
+        </div>
+
+        <div class="label"><span>Слов в строке</span><span id="maxWordsVal" class="text-zinc-300 tabular-nums">3</span></div>
+        <input id="maxWords" type="range" min="1" max="8" step="1" value="3" class="mb-3" />
+
+        <div class="grid grid-cols-3 gap-2">
+          <label class="check"><input id="optUpper" type="checkbox" class="accent-fuchsia-500" checked /> КАПС</label>
+          <label class="check"><input id="optBold" type="checkbox" class="accent-fuchsia-500" checked /> Жирный</label>
+          <label class="check"><input id="optPop" type="checkbox" class="accent-fuchsia-500" checked /> Pop-эффект</label>
+        </div>
+      </div>
+      <div class="px-4 py-3 text-[10px] text-zinc-600 leading-relaxed">
+        Свои шрифты (.ttf / .otf) положите в папку <span class="text-zinc-400">fonts/</span> и перезагрузите страницу — они появятся в списке и будут использованы при рендере.
+      </div>
+    </aside>
+
+    <!-- ============================ CENTER ============================ -->
+    <section class="flex flex-col min-w-0 min-h-0 bg-[#07080b]">
+      <div id="stage" class="flex-1 min-h-0 flex items-center justify-center checker">
+        <div id="canvas" class="relative bg-black shadow-2xl shadow-black ring-1 ring-white/10 overflow-hidden rounded-md" style="width:270px;height:480px">
+          <div id="paneTop" class="absolute left-0 right-0 top-0 overflow-hidden bg-[#141823]" style="height:50%">
+            <video id="vTop" playsinline preload="auto" class="w-full h-full object-cover"></video>
+            <div id="topPlaceholder" class="absolute inset-0 grid place-items-center text-zinc-600 text-xs pointer-events-none">ВЕРХНЕЕ ВИДЕО</div>
+          </div>
+          <div id="paneBot" class="absolute left-0 right-0 bottom-0 overflow-hidden bg-[#10131b]" style="height:50%">
+            <video id="vBot" muted loop playsinline preload="auto" class="w-full h-full object-cover"></video>
+            <div id="bottomPlaceholder" class="absolute inset-0 grid place-items-center text-zinc-600 text-xs pointer-events-none">НИЖНЕЕ ВИДЕО</div>
+          </div>
+          <div id="seam" class="absolute left-0 right-0 h-px bg-white/10 pointer-events-none" style="top:50%"></div>
+          <div id="subOverlay" class="absolute left-0 right-0 text-center pointer-events-none select-none"></div>
+        </div>
+      </div>
+
+      <div class="shrink-0 border-t border-white/5 bg-[#0e1117] px-4 py-3">
+        <div class="flex items-center gap-3">
+          <button id="btnPlay" class="w-9 h-9 rounded-full bg-white text-black grid place-items-center hover:scale-105 transition shrink-0" title="Пробел">
+            <svg id="icoPlay" viewBox="0 0 24 24" class="w-4 h-4 ml-0.5" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+            <svg id="icoPause" viewBox="0 0 24 24" class="w-4 h-4 hidden" fill="currentColor"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+          </button>
+          <span id="timeCur" class="text-xs tabular-nums text-zinc-300 w-14 text-right">00:00.0</span>
+          <input id="seek" type="range" min="0" max="1000" step="1" value="0" class="flex-1" />
+          <span id="timeDur" class="text-xs tabular-nums text-zinc-500 w-14">00:00.0</span>
+          <span id="resLabel" class="text-[11px] text-zinc-500 border border-white/10 rounded px-1.5 py-0.5 tabular-nums">1080×1920</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================ RIGHT ============================ -->
+    <aside class="min-h-0 flex flex-col border-l border-white/5 bg-[#0e1117]">
+
+      <div class="panel shrink-0">
+        <div class="panel-title">Распознавание речи</div>
+        <div class="grid grid-cols-2 gap-2 mb-3">
+          <div>
+            <div class="label">Модель</div>
+            <select id="model" class="field">
+              <option value="base">base · быстро</option>
+              <option value="small">small · точнее</option>
+              <option value="medium">medium · медленно</option>
+            </select>
+          </div>
+          <div>
+            <div class="label">Язык</div>
+            <select id="language" class="field">
+              <option value="">Авто</option>
+              <option value="ru">Русский</option>
+              <option value="en">English</option>
+              <option value="uk">Українська</option>
+              <option value="de">Deutsch</option>
+              <option value="es">Español</option>
+              <option value="fr">Français</option>
+              <option value="it">Italiano</option>
+              <option value="pt">Português</option>
+              <option value="pl">Polski</option>
+              <option value="tr">Türkçe</option>
+              <option value="kk">Қазақша</option>
+            </select>
+          </div>
+        </div>
+        <button id="btnTranscribe" class="btn-primary w-full" disabled>
+          <span id="transcribeSpinner" class="spinner hidden"></span>
+          <span id="transcribeLabel">Сгенерировать субтитры</span>
+        </button>
+        <div id="transcribeStatus" class="text-[11px] text-zinc-500 mt-2 min-h-[1rem]"></div>
+      </div>
+
+      <div class="flex-1 min-h-0 flex flex-col border-b border-white/5">
+        <div class="px-4 pt-3 pb-2 flex items-center justify-between shrink-0">
+          <div class="text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-500">Редактор субтитров</div>
+          <div class="flex items-center gap-3">
+            <span id="wordCount" class="text-[11px] text-zinc-500 tabular-nums"></span>
+            <label class="check"><input id="subsEnabled" type="checkbox" class="accent-fuchsia-500" checked /> вшивать</label>
+          </div>
+        </div>
+        <div id="wordList" class="flex-1 min-h-0 overflow-y-auto px-2 pb-3 space-y-0.5"></div>
+        <div class="px-4 py-2 text-[10px] text-zinc-600 shrink-0 border-t border-white/5">
+          Клик по таймкоду — перейти к фразе. Правьте слова прямо в полях; очистите поле, чтобы удалить слово. Enter — следующее слово.
+        </div>
+      </div>
+
+      <div class="panel shrink-0 border-b-0">
+        <div class="panel-title">Экспорт</div>
+        <button id="btnRender" class="btn-primary w-full py-2.5" disabled>
+          <span id="renderSpinner" class="spinner hidden"></span>
+          <span id="renderLabel">Рендер видео</span>
+        </button>
+        <div class="mt-3 h-1.5 rounded-full bg-white/5 overflow-hidden"><div id="renderBar" class="h-full w-0 bg-gradient-to-r from-fuchsia-500 to-amber-400 transition-all duration-300"></div></div>
+        <div id="renderStatus" class="text-[11px] text-zinc-500 mt-2 min-h-[1rem] whitespace-pre-wrap break-words max-h-32 overflow-y-auto"></div>
+        <div id="renderResult" class="hidden mt-3 flex gap-2">
+          <a id="downloadLink" href="#" class="btn-primary flex-1 !from-emerald-600 !to-teal-600 hover:!from-emerald-500 hover:!to-teal-500">⬇ Скачать .mp4</a>
+          <a id="openLink" href="#" target="_blank" class="btn-ghost">Открыть</a>
+        </div>
+      </div>
+    </aside>
+  </main>
+</div>
+
+<div id="toasts" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 items-end pointer-events-none"></div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
