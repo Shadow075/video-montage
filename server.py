@@ -53,7 +53,8 @@ FFMPEG = os.environ.get("FFMPEG_BINARY") or shutil.which("ffmpeg") or "ffmpeg"
 FFPROBE = os.environ.get("FFPROBE_BINARY") or shutil.which("ffprobe") or "ffprobe"
 
 ALLOWED_VIDEO_EXT = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".mpg", ".mpeg", ".ts"}
-ALLOWED_RESOLUTIONS = {"1080x1920": (1080, 1920), "720x1280": (720, 1280), "1080x1080": (1080, 1080)}
+RESOLUTION_RE = re.compile(r"^(\d{2,4})x(\d{2,4})$")
+MIN_SIDE, MAX_SIDE = 240, 4096
 ALLOWED_MODELS = {"tiny", "base", "small", "medium"}
 FILE_ID_RE = re.compile(r"^[0-9a-f]{32}\.[a-z0-9]{1,5}$")
 OUTPUT_NAME_RE = re.compile(r"^[\w\-.]+\.mp4$")
@@ -154,7 +155,9 @@ def _parse_rate(rate: Optional[str]) -> float:
 def probe(path: Path) -> Dict:
     cmd = [
         FFPROBE, "-v", "error",
-        "-show_entries", "format=duration:stream=codec_type,width,height,r_frame_rate,avg_frame_rate,duration",
+        "-show_entries",
+        "format=duration:stream=codec_type,width,height,r_frame_rate,avg_frame_rate,duration"
+        ":stream_tags=rotate:stream_side_data=rotation",
         "-of", "json", str(path),
     ]
     r = _run(cmd, timeout=60)
@@ -176,10 +179,26 @@ def probe(path: Path) -> Dict:
         except (TypeError, ValueError):
             duration = 0.0
     fps = _parse_rate(video.get("avg_frame_rate")) or _parse_rate(video.get("r_frame_rate")) or 30.0
+    width, height = int(video.get("width") or 0), int(video.get("height") or 0)
+    # Видео с телефонов часто хранятся «лёжа» + метаданные поворота: FFmpeg поворачивает
+    # кадры автоматически, поэтому отдаём уже «экранные» размеры.
+    rotation = 0.0
+    try:
+        rotation = float((video.get("tags") or {}).get("rotate") or 0)
+    except (TypeError, ValueError):
+        rotation = 0.0
+    for sd in video.get("side_data_list") or []:
+        if "rotation" in sd:
+            try:
+                rotation = float(sd["rotation"])
+            except (TypeError, ValueError):
+                pass
+    if int(round(abs(rotation))) % 180 == 90:
+        width, height = height, width
     return {
         "duration": round(duration, 3),
-        "width": int(video.get("width") or 0),
-        "height": int(video.get("height") or 0),
+        "width": width,
+        "height": height,
         "fps": round(fps, 3),
         "has_audio": any(s.get("codec_type") == "audio" for s in streams),
     }
@@ -470,6 +489,19 @@ class SubStyle(BaseModel):
     pop: bool = True
 
 
+class Framing(BaseModel):
+    """Какая часть исходного видео попадает в свою половину шортса."""
+    mode: str = "cover"          # cover — заполнить (с обрезкой) | contain — вписать целиком
+    zoom: float = Field(1.0, ge=0.25, le=8.0)
+    x: float = Field(0.5, ge=0.0, le=1.0)   # 0 = левый край, 0.5 = центр, 1 = правый
+    y: float = Field(0.5, ge=0.0, le=1.0)   # 0 = верх, 1 = низ
+    background: str = "blur"     # blur | black — чем заполнять пустые поля
+    crop_left: float = Field(0.0, ge=0.0, le=0.9)
+    crop_right: float = Field(0.0, ge=0.0, le=0.9)
+    crop_top: float = Field(0.0, ge=0.0, le=0.9)
+    crop_bottom: float = Field(0.0, ge=0.0, le=0.9)
+
+
 class RenderRequest(BaseModel):
     top_id: str
     bottom_id: str
@@ -477,9 +509,89 @@ class RenderRequest(BaseModel):
     split: float = 0.5
     trim_start: float = 0.0
     trim_end: Optional[float] = None
+    bottom_start: float = 0.0
+    top_frame: Framing = Field(default_factory=Framing)
+    bottom_frame: Framing = Field(default_factory=Framing)
     words: List[Word] = Field(default_factory=list)
     style: SubStyle = Field(default_factory=SubStyle)
     subtitles_enabled: bool = True
+
+
+def parse_resolution(value: str):
+    m = RESOLUTION_RE.match((value or "").strip().lower())
+    if not m:
+        raise HTTPException(400, "Разрешение должно быть в формате ШИРИНАxВЫСОТА, например 1080x1920")
+    w, h = int(m.group(1)), int(m.group(2))
+    if not (MIN_SIDE <= w <= MAX_SIDE and MIN_SIDE <= h <= MAX_SIDE):
+        raise HTTPException(400, f"Стороны кадра должны быть от {MIN_SIDE} до {MAX_SIDE} px")
+    return w // 2 * 2, h // 2 * 2
+
+
+def _even(v: float) -> int:
+    return max(2, int(round(v / 2.0)) * 2)
+
+
+def pane_filter(inp: str, out: str, src_w: int, src_h: int, pane_w: int, pane_h: int,
+                fr: Framing, fps: float) -> str:
+    """
+    Строит цепочку фильтров для одной половины кадра.
+    Сначала обрезает края исходника (crop_left/right/top/bottom), затем применяет
+    масштаб и сдвиг (математика совпадает с frameGeom() во фронтенде).
+    """
+    raw_w, raw_h = (src_w or pane_w), (src_h or pane_h)
+    cl, cr = fr.crop_left, fr.crop_right
+    ct, cb = fr.crop_top, fr.crop_bottom
+    if cl + cr > 0.9:
+        k = 0.9 / (cl + cr)
+        cl, cr = cl * k, cr * k
+    if ct + cb > 0.9:
+        k = 0.9 / (ct + cb)
+        ct, cb = ct * k, cb * k
+
+    head = f"[{inp}]setpts=PTS-STARTPTS,fps={fps:g}"
+    if cl > 1e-4 or cr > 1e-4 or ct > 1e-4 or cb > 1e-4:
+        wf = max(0.05, 1.0 - cl - cr)
+        hf = max(0.05, 1.0 - ct - cb)
+        head += (f",crop=w='max(2,trunc(iw*{wf:.6f}/2)*2)'"
+                 f":h='max(2,trunc(ih*{hf:.6f}/2)*2)'"
+                 f":x='trunc(iw*{cl:.6f})':y='trunc(ih*{ct:.6f})'")
+        sw = max(2, int(raw_w * wf) // 2 * 2)
+        sh = max(2, int(raw_h * hf) // 2 * 2)
+    else:
+        sw, sh = raw_w, raw_h
+
+    fit = max if fr.mode != "contain" else min
+    s = fit(pane_w / sw, pane_h / sh) * fr.zoom
+    crop_w, crop_h = min(sw, pane_w / s), min(sh, pane_h / s)
+    out_w, out_h = min(pane_w, _even(crop_w * s)), min(pane_h, _even(crop_h * s))
+    if pane_w - out_w <= 2:
+        out_w = pane_w
+    if pane_h - out_h <= 2:
+        out_h = pane_h
+    px, py = fr.x, fr.y
+
+    fg = ""
+    if crop_w < sw - 0.5 or crop_h < sh - 0.5:
+        # min(iw, …) — страховка, если реальный размер кадра отличается от ffprobe
+        fg += (f",crop=w='min(iw,{crop_w:.2f})':h='min(ih,{crop_h:.2f})'"
+               f":x='(iw-ow)*{px:.4f}':y='(ih-oh)*{py:.4f}'")
+    fg += f",scale={out_w}:{out_h},setsar=1"
+
+    if out_w == pane_w and out_h == pane_h:
+        return f"{head}{fg}[{out}]"
+
+    ox, oy = int(round((pane_w - out_w) * px)), int(round((pane_h - out_h) * py))
+    if fr.background == "blur":
+        bw, bh = _even(pane_w / 4), _even(pane_h / 4)
+        rad = max(1, min(10, min(bw, bh) // 4 - 1))
+        return (
+            f"{head},split=2[{out}a][{out}b];"
+            f"[{out}b]scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh},"
+            f"boxblur={rad}:2,scale={pane_w}:{pane_h},setsar=1[{out}bg];"
+            f"[{out}a]{fg.lstrip(',')}[{out}fg];"
+            f"[{out}bg][{out}fg]overlay=x={ox}:y={oy}[{out}]"
+        )
+    return f"{head}{fg},pad={pane_w}:{pane_h}:{ox}:{oy}:black[{out}]"
 
 
 # --------------------------------------------------------------------------- #
@@ -522,7 +634,8 @@ def _run_ffmpeg_with_progress(cmd: List[str], duration: float, job_id: str, log_
 
 
 def _render_worker(job_id: str, req: RenderRequest, top: Path, bottom: Path,
-                   width: int, height: int, trim_start: float, duration: float, top_info: Dict) -> None:
+                   width: int, height: int, trim_start: float, duration: float, top_info: Dict,
+                   bot_info: Dict, bottom_start: float) -> None:
     t0 = time.time()
     ass_path: Optional[Path] = None
     try:
@@ -551,12 +664,10 @@ def _render_worker(job_id: str, req: RenderRequest, top: Path, bottom: Path,
                     filters_tail += f":fontsdir={FONTS_DIR.relative_to(BASE_DIR).as_posix()}"
 
         filter_complex = (
-            f"[0:v]setpts=PTS-STARTPTS,"
-            f"scale={width}:{top_h}:force_original_aspect_ratio=increase,"
-            f"crop={width}:{top_h},setsar=1,fps={fps:g}[top];"
-            f"[1:v]setpts=PTS-STARTPTS,"
-            f"scale={width}:{bot_h}:force_original_aspect_ratio=increase,"
-            f"crop={width}:{bot_h},setsar=1,fps={fps:g}[bot];"
+            pane_filter("0:v", "top", top_info.get("width", 0), top_info.get("height", 0),
+                        width, top_h, req.top_frame, fps) + ";" +
+            pane_filter("1:v", "bot", bot_info.get("width", 0), bot_info.get("height", 0),
+                        width, bot_h, req.bottom_frame, fps) + ";" +
             f"[top][bot]vstack=inputs=2{filters_tail},format=yuv420p[v]"
         )
 
@@ -574,7 +685,7 @@ def _render_worker(job_id: str, req: RenderRequest, top: Path, bottom: Path,
                 FFMPEG, "-y", "-hide_banner", "-nostats", "-loglevel", "error",
                 "-progress", "pipe:1",
                 "-ss", f"{trim_start:.3f}", "-t", f"{duration:.3f}", "-i", str(top),
-                "-stream_loop", "-1", "-i", str(bottom),
+                "-ss", f"{bottom_start:.3f}", "-stream_loop", "-1", "-i", str(bottom),
                 "-filter_complex", filter_complex,
                 "-map", "[v]", "-map", "0:a:0?",
                 *_encoder_args(encoder),
@@ -718,17 +829,22 @@ def api_render(req: RenderRequest):
         raise HTTPException(500, "FFmpeg не найден в системе")
     top = resolve_upload(req.top_id)
     bottom = resolve_upload(req.bottom_id)
-    if req.resolution not in ALLOWED_RESOLUTIONS:
-        raise HTTPException(400, "Неподдерживаемое разрешение")
     if req.style.position not in ("center", "top", "bottom"):
         raise HTTPException(400, "Позиция субтитров: center | top | bottom")
-    width, height = ALLOWED_RESOLUTIONS[req.resolution]
+    width, height = parse_resolution(req.resolution)
+    for fr in (req.top_frame, req.bottom_frame):
+        if fr.mode not in ("cover", "contain") or fr.background not in ("blur", "black"):
+            raise HTTPException(400, "Кадрирование: mode = cover|contain, background = blur|black")
 
     try:
         top_info = probe(top)
-        probe(bottom)
+        bot_info = probe(bottom)
     except Exception as exc:
         raise HTTPException(400, str(exc))
+
+    bottom_start = max(0.0, float(req.bottom_start or 0))
+    if bot_info["duration"] > 0:
+        bottom_start = min(bottom_start, max(0.0, bot_info["duration"] - 0.1))
 
     total = top_info["duration"]
     trim_start = max(0.0, float(req.trim_start or 0))
@@ -750,7 +866,8 @@ def api_render(req: RenderRequest):
         }
     threading.Thread(
         target=_render_worker,
-        args=(job_id, req, top, bottom, width, height, trim_start, duration, top_info),
+        args=(job_id, req, top, bottom, width, height, trim_start, duration, top_info,
+              bot_info, bottom_start),
         daemon=True,
     ).start()
     return {"job_id": job_id}

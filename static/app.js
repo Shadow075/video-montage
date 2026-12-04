@@ -10,13 +10,22 @@ const ASS_FONT_FACTOR = 0.9;
 const STORAGE_KEY = 'splitShorts.settings.v1';
 const PUNCT_END = /[.!?…]$/;
 
+const defaultFrame = () => ({
+  mode: 'cover', zoom: 1, x: 0.5, y: 0.5, background: 'blur',
+  crop_left: 0, crop_right: 0, crop_top: 0, crop_bottom: 0,
+});
+
 const state = {
   top: { file: null, url: null, fileId: null, info: null, uploading: false, error: null },
   bottom: { file: null, url: null, fileId: null, info: null, uploading: false, error: null },
   resolution: '1080x1920',
+  customRes: { w: 1080, h: 1920 },
   split: 0.5,
   trimStart: 0,
   trimEnd: 0,
+  bottomStart: 0,
+  frame: { top: defaultFrame(), bottom: defaultFrame() },
+  frameTab: 'top',
   words: [],
   chunks: [],
   model: 'small',
@@ -41,6 +50,11 @@ const state = {
 
 const vTop = $('vTop');
 const vBot = $('vBot');
+const vTopBg = $('vTopBg');
+const vBotBg = $('vBotBg');
+const videoOf = (kind) => (kind === 'top' ? vTop : vBot);
+const clipOf = (kind) => (kind === 'top' ? $('vTopClip') : $('vBotClip'));
+const bgOf = (kind) => (kind === 'top' ? vTopBg : vBotBg);
 const overlay = $('subOverlay');
 
 let previewScale = 0.25;
@@ -124,6 +138,7 @@ function loadSettings() {
     const s = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
     if (!s) return;
     if (s.resolution) state.resolution = s.resolution;
+    if (s.customRes && s.customRes.w && s.customRes.h) state.customRes = sanitizeRes(s.customRes.w, s.customRes.h);
     if (typeof s.split === 'number') state.split = clamp(s.split, 0.2, 0.8);
     if (s.model) state.model = s.model;
     if (typeof s.language === 'string') state.language = s.language;
@@ -133,8 +148,8 @@ function loadSettings() {
 }
 
 function saveSettings() {
-  const { resolution, split, model, language, subsEnabled, style } = state;
-  localStorage.setItem(STORAGE_KEY, JSON.stringify({ resolution, split, model, language, subsEnabled, style }));
+  const { resolution, customRes, split, model, language, subsEnabled, style } = state;
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ resolution, customRes, split, model, language, subsEnabled, style }));
 }
 
 /* ------------------------------------------------------------------ */
@@ -236,9 +251,16 @@ async function handleFile(kind, file) {
   s.error = null;
   s.uploading = true;
 
-  const v = kind === 'top' ? vTop : vBot;
+  const v = videoOf(kind);
   v.src = s.url;
   v.load();
+  const bg = bgOf(kind);
+  bg.src = s.url;
+  bg.load();
+  state.frame[kind] = defaultFrame();
+  if (kind === 'bottom') state.bottomStart = 0;
+  applyFraming(kind);
+  syncFrameControls();
   $(kind + 'Placeholder').classList.add('hidden');
 
   if (kind === 'top') {
@@ -258,6 +280,7 @@ async function handleFile(kind, file) {
     if (s.url !== token) return;
     s.fileId = info.file_id;
     s.info = info;
+    onFrameChanged(kind);
     if (kind === 'top' && !(state.trimEnd > 0) && info.duration > 0) {
       state.trimEnd = info.duration;
       updateTrimUI();
@@ -296,9 +319,289 @@ function setupDropzone(kind, zoneId, inputId) {
 /* ------------------------------------------------------------------ */
 /*  Превью: раскладка                                                  */
 /* ------------------------------------------------------------------ */
+function sanitizeRes(w, h) {
+  const fix = (v, def) => {
+    v = Math.round(Number(v));
+    if (!isFinite(v) || v <= 0) v = def;
+    return Math.floor(clamp(v, 240, 4096) / 2) * 2;
+  };
+  return { w: fix(w, 1080), h: fix(h, 1920) };
+}
+
 function getRes() {
+  if (state.resolution === 'custom') return { ...state.customRes };
   const [w, h] = state.resolution.split('x').map(Number);
   return { w, h };
+}
+
+function resString() {
+  const { w, h } = getRes();
+  return `${w}x${h}`;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Кадрирование: какая часть видео попадает в половину шортса          */
+/*  Математика совпадает с pane_filter() в server.py                    */
+/* ------------------------------------------------------------------ */
+function paneRect(kind) {
+  const { w, h } = getRes();
+  const topH = Math.round((h * state.split) / 2) * 2;
+  return kind === 'top' ? { w, h: topH } : { w, h: h - topH };
+}
+
+function srcDims(kind) {
+  const v = videoOf(kind);
+  if (v.videoWidth && v.videoHeight) return { w: v.videoWidth, h: v.videoHeight };
+  const i = state[kind].info;
+  if (i && i.width && i.height) return { w: i.width, h: i.height };
+  return null;
+}
+
+function frameGeom(kind) {
+  const d = srcDims(kind);
+  if (!d) return null;
+  const p = paneRect(kind);
+  const f = state.frame[kind];
+  const cl = f.crop_left || 0;
+  const cr = f.crop_right || 0;
+  const ct = f.crop_top || 0;
+  const cb = f.crop_bottom || 0;
+  const effW = Math.max(2, d.w * Math.max(0.05, 1 - cl - cr));
+  const effH = Math.max(2, d.h * Math.max(0.05, 1 - ct - cb));
+  const fit = f.mode === 'contain' ? Math.min : Math.max;
+  const s = fit(p.w / effW, p.h / effH) * f.zoom;
+  const vw = effW * s;
+  const vh = effH * s;
+  return {
+    p, d, effW, effH, cl, cr, ct, cb, s, vw, vh,
+    left: (p.w - vw) * f.x,
+    top: (p.h - vh) * f.y,
+    gaps: vw < p.w - 2 || vh < p.h - 2,
+    // видимая область исходника, px
+    cropW: Math.min(effW, p.w / s),
+    cropH: Math.min(effH, p.h / s),
+  };
+}
+
+function applyFraming(kind) {
+  const v = videoOf(kind);
+  const clip = clipOf(kind);
+  const bg = bgOf(kind);
+  const g = frameGeom(kind);
+  if (!g) {
+    Object.assign(clip.style, { left: '0px', top: '0px', width: '100%', height: '100%' });
+    Object.assign(v.style, { left: '0px', top: '0px', width: '100%', height: '100%', objectFit: 'cover' });
+    bg.style.display = 'none';
+    return;
+  }
+  const k = previewScale;
+  Object.assign(clip.style, {
+    left: `${(g.left * k).toFixed(2)}px`,
+    top: `${(g.top * k).toFixed(2)}px`,
+    width: `${(g.vw * k).toFixed(2)}px`,
+    height: `${(g.vh * k).toFixed(2)}px`,
+  });
+  Object.assign(v.style, {
+    left: `${(-g.d.w * g.cl * g.s * k).toFixed(2)}px`,
+    top: `${(-g.d.h * g.ct * g.s * k).toFixed(2)}px`,
+    width: `${(g.d.w * g.s * k).toFixed(2)}px`,
+    height: `${(g.d.h * g.s * k).toFixed(2)}px`,
+    objectFit: 'fill',
+  });
+  const showBg = g.gaps && state.frame[kind].background === 'blur' && !!state[kind].url;
+  bg.style.display = showBg ? '' : 'none';
+  if (!showBg && !bg.paused) bg.pause();
+}
+
+function applyAllFraming() {
+  applyFraming('top');
+  applyFraming('bottom');
+  updateFrameInfo();
+}
+
+function syncBgVideo(kind) {
+  const bg = bgOf(kind);
+  const main = videoOf(kind);
+  if (bg.style.display === 'none' || !bg.src || !(bg.readyState >= 1)) return;
+  const diff = Math.abs(bg.currentTime - main.currentTime);
+  if (main.paused) {
+    if (!bg.paused) bg.pause();
+    if (diff > 0.05 && !bg.seeking) bg.currentTime = main.currentTime;
+  } else {
+    if (bg.paused) bg.play().catch(() => {});
+    if (diff > 0.3 && !bg.seeking) bg.currentTime = main.currentTime;
+  }
+}
+
+function updateFrameInfo() {
+  const kind = state.frameTab;
+  const g = frameGeom(kind);
+  const el = $('frameInfo');
+  if (!g) { el.textContent = kind === 'top' ? 'Загрузите верхнее видео' : 'Загрузите нижнее видео'; return; }
+  const cropped = g.cl > 0 || g.cr > 0 || g.ct > 0 || g.cb > 0;
+  const pct = Math.round(((g.cropW * g.cropH) / (g.d.w * g.d.h)) * 100);
+  const srcLine = cropped
+    ? `Исходник ${g.d.w}×${g.d.h} → обрезано <span class="text-zinc-300">${Math.round(g.effW)}×${Math.round(g.effH)}</span>`
+    : `Исходник ${g.d.w}×${g.d.h} → половина ${g.p.w}×${g.p.h}`;
+  el.innerHTML = `${srcLine}<br>` +
+    `В кадре: <span class="text-zinc-300">${Math.round(g.cropW)}×${Math.round(g.cropH)}</span> px исходника (${pct}%)` +
+    (g.gaps ? ' · есть поля' : '');
+}
+
+function syncFrameControls() {
+  const kind = state.frameTab;
+  const f = state.frame[kind];
+  const d = srcDims(kind);
+  const seg = (sel, attr, value, color) => document.querySelectorAll(sel).forEach((b) => {
+    const on = b.dataset[attr] === value;
+    b.className = `rounded py-1.5 transition ${on ? `${color} text-white` : 'text-zinc-400 hover:bg-white/5'}`;
+  });
+  seg('#frameTabs [data-tab]', 'tab', kind, kind === 'top' ? 'bg-fuchsia-600' : 'bg-sky-600');
+  seg('#frameMode [data-mode]', 'mode', f.mode, 'bg-violet-600');
+  seg('#frameBg [data-bg]', 'bg', f.background, 'bg-violet-600');
+  $('frameZoom').value = String(Math.round(f.zoom * 100));
+  $('frameZoomVal').textContent = `${Math.round(f.zoom * 100)}%`;
+  $('frameX').value = String(f.x * 100);
+  $('frameXVal').textContent = `${Math.round(f.x * 100)}%`;
+  $('frameY').value = String(f.y * 100);
+  $('frameYVal').textContent = `${Math.round(f.y * 100)}%`;
+
+  const fmtCrop = (val, dim) => {
+    const p = `${Math.round(val * 100)}%`;
+    return dim && val > 0 ? `${p} (${Math.round(dim * val)}px)` : p;
+  };
+  $('cropLeft').value = String((f.crop_left || 0) * 100);
+  $('cropLeftVal').textContent = fmtCrop(f.crop_left || 0, d && d.w);
+  $('cropRight').value = String((f.crop_right || 0) * 100);
+  $('cropRightVal').textContent = fmtCrop(f.crop_right || 0, d && d.w);
+  $('cropTop').value = String((f.crop_top || 0) * 100);
+  $('cropTopVal').textContent = fmtCrop(f.crop_top || 0, d && d.h);
+  $('cropBottom').value = String((f.crop_bottom || 0) * 100);
+  $('cropBottomVal').textContent = fmtCrop(f.crop_bottom || 0, d && d.h);
+  updateFrameInfo();
+}
+
+function onFrameChanged(kind) {
+  applyFraming(kind);
+  if (kind === state.frameTab) syncFrameControls();
+}
+
+function selectFrameTab(kind) {
+  if (state.frameTab === kind) return;
+  state.frameTab = kind;
+  syncFrameControls();
+}
+
+function paneAt(e) {
+  const r = $('canvas').getBoundingClientRect();
+  return e.clientY - r.top < $('paneTop').offsetHeight ? 'top' : 'bottom';
+}
+
+function panBy(kind, dxScreen, dyScreen) {
+  const g = frameGeom(kind);
+  if (!g) return;
+  const f = state.frame[kind];
+  const ox = g.vw - g.p.w;
+  const oy = g.vh - g.p.h;
+  if (Math.abs(ox) > 1) f.x = clamp(f.x - dxScreen / previewScale / ox, 0, 1);
+  if (Math.abs(oy) > 1) f.y = clamp(f.y - dyScreen / previewScale / oy, 0, 1);
+  onFrameChanged(kind);
+}
+
+function setupFraming() {
+  const canvas = $('canvas');
+  let drag = null;
+
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    drag = { kind: paneAt(e), x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, moved: false };
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > 4) {
+      drag.moved = true;
+      selectFrameTab(drag.kind);
+      canvas.style.cursor = 'grabbing';
+    }
+    if (drag.moved) panBy(drag.kind, e.clientX - drag.x, e.clientY - drag.y);
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+  });
+  const end = () => {
+    if (drag && !drag.moved) togglePlay();
+    drag = null;
+    canvas.style.cursor = '';
+  };
+  canvas.addEventListener('pointerup', end);
+  canvas.addEventListener('pointercancel', () => { drag = null; canvas.style.cursor = ''; });
+
+  canvas.addEventListener('wheel', (e) => {
+    const kind = paneAt(e);
+    if (!srcDims(kind)) return;
+    e.preventDefault();
+    const f = state.frame[kind];
+    f.zoom = clamp(f.zoom * (e.deltaY < 0 ? 1.06 : 1 / 1.06), 0.5, 4);
+    selectFrameTab(kind);
+    onFrameChanged(kind);
+  }, { passive: false });
+
+  canvas.addEventListener('dblclick', (e) => {
+    const kind = paneAt(e);
+    state.frame[kind] = defaultFrame();
+    selectFrameTab(kind);
+    onFrameChanged(kind);
+    // два одиночных клика уже дважды переключили play/pause — состояние плеера не меняется
+  });
+
+  document.querySelectorAll('#frameTabs [data-tab]').forEach((b) => b.addEventListener('click', () => selectFrameTab(b.dataset.tab)));
+  document.querySelectorAll('#frameMode [data-mode]').forEach((b) => b.addEventListener('click', () => {
+    const f = state.frame[state.frameTab];
+    f.mode = b.dataset.mode;
+    f.zoom = 1;
+    onFrameChanged(state.frameTab);
+  }));
+  document.querySelectorAll('#frameBg [data-bg]').forEach((b) => b.addEventListener('click', () => {
+    state.frame[state.frameTab].background = b.dataset.bg;
+    onFrameChanged(state.frameTab);
+  }));
+  $('frameZoom').addEventListener('input', (e) => {
+    state.frame[state.frameTab].zoom = Number(e.target.value) / 100;
+    onFrameChanged(state.frameTab);
+  });
+  $('frameX').addEventListener('input', (e) => {
+    state.frame[state.frameTab].x = Number(e.target.value) / 100;
+    onFrameChanged(state.frameTab);
+  });
+  $('frameY').addEventListener('input', (e) => {
+    state.frame[state.frameTab].y = Number(e.target.value) / 100;
+    onFrameChanged(state.frameTab);
+  });
+  $('frameReset').addEventListener('click', () => {
+    state.frame[state.frameTab] = defaultFrame();
+    onFrameChanged(state.frameTab);
+  });
+
+  const bindCrop = (id, key, oppKey) => {
+    $(id).addEventListener('input', (e) => {
+      const f = state.frame[state.frameTab];
+      const maxVal = Math.max(0, 0.9 - (f[oppKey] || 0));
+      f[key] = clamp(Number(e.target.value) / 100, 0, maxVal);
+      onFrameChanged(state.frameTab);
+    });
+  };
+  bindCrop('cropLeft', 'crop_left', 'crop_right');
+  bindCrop('cropRight', 'crop_right', 'crop_left');
+  bindCrop('cropTop', 'crop_top', 'crop_bottom');
+  bindCrop('cropBottom', 'crop_bottom', 'crop_top');
+  $('cropReset').addEventListener('click', () => {
+    const f = state.frame[state.frameTab];
+    f.crop_left = 0; f.crop_right = 0; f.crop_top = 0; f.crop_bottom = 0;
+    onFrameChanged(state.frameTab);
+  });
+
+  vTop.addEventListener('loadedmetadata', () => onFrameChanged('top'));
+  vBot.addEventListener('loadedmetadata', () => onFrameChanged('bottom'));
 }
 
 function layoutPreview() {
@@ -314,7 +617,7 @@ function layoutPreview() {
   canvas.style.width = `${Math.round(cw)}px`;
   canvas.style.height = `${Math.round(ch)}px`;
 
-  const topH = Math.round(ch * state.split);
+  const topH = Math.round(ch * (paneRect('top').h / h));
   $('paneTop').style.height = `${topH}px`;
   $('paneBot').style.height = `${Math.round(ch) - topH}px`;
   $('seam').style.top = `${topH}px`;
@@ -322,6 +625,7 @@ function layoutPreview() {
 
   previewScale = ch / h;
   applySubtitleStyle();
+  applyAllFraming();
 }
 
 /* ------------------------------------------------------------------ */
@@ -546,7 +850,7 @@ function syncBottom(force) {
   if (vBot.seeking && !force) return;
   const d = vBot.duration;
   const rel = Math.max(0, vTop.currentTime - state.trimStart);
-  const target = rel % d;
+  const target = (state.bottomStart + rel) % d;
   let diff = Math.abs(vBot.currentTime - target);
   diff = Math.min(diff, d - diff);
   if (force || diff > 0.3) {
@@ -609,7 +913,7 @@ function setupPlayer() {
     if (state.top.url) toast('Браузер не может воспроизвести верхнее видео (кодек). Рендер всё равно будет работать.', 'error');
   });
 
-  vBot.addEventListener('loadedmetadata', () => syncBottom(true));
+  vBot.addEventListener('loadedmetadata', () => { syncBottom(true); updateTrimUI(); });
   vBot.addEventListener('play', updatePlayIcon);
   vBot.addEventListener('pause', updatePlayIcon);
   vBot.addEventListener('error', () => {
@@ -617,7 +921,6 @@ function setupPlayer() {
   });
 
   $('btnPlay').addEventListener('click', togglePlay);
-  $('canvas').addEventListener('click', togglePlay);
 
   const seek = $('seek');
   seek.addEventListener('pointerdown', () => { seekDragging = true; });
@@ -652,6 +955,8 @@ function tick() {
     renderSubtitle(t);
     updateTransport(t);
   }
+  syncBgVideo('top');
+  syncBgVideo('bottom');
   requestAnimationFrame(tick);
 }
 
@@ -668,11 +973,16 @@ function updateTrimUI() {
   $('trimEnd').value = (state.trimEnd || 0).toFixed(2);
   $('trimStart').max = String(dur);
   $('trimEnd').max = String(dur);
+  const bd = vBot.duration || (state.bottom.info && state.bottom.info.duration) || 0;
+  const bs = $('bottomStart');
+  bs.disabled = !(bd > 0);
+  bs.max = String(Math.max(0, bd - 0.1));
+  bs.value = String(state.bottomStart);
+  $('bottomStartVal').textContent = fmtTime(state.bottomStart);
   if (!hasTop()) { $('clipInfo').textContent = 'Загрузите верхнее видео'; return; }
   const len = Math.max(0, effectiveEnd() - state.trimStart);
   let extra = '';
-  const bd = vBot.duration || (state.bottom.info && state.bottom.info.duration) || 0;
-  if (bd > 0) extra = bd < len ? ' · нижнее видео будет зациклено' : ' · нижнее видео будет обрезано';
+  if (bd > 0) extra = bd - state.bottomStart < len ? ' · нижнее видео будет зациклено' : ' · нижнее видео будет обрезано';
   $('clipInfo').innerHTML = `Итоговая длительность: <span class="text-zinc-300">${fmtTime(len)}</span>${extra}`;
 }
 
@@ -707,6 +1017,10 @@ function updatePositionButtons() {
 function syncControlsFromState() {
   const st = state.style;
   $('resolution').value = state.resolution;
+  if ($('resolution').value !== state.resolution) { state.resolution = '1080x1920'; $('resolution').value = state.resolution; }
+  $('customRes').classList.toggle('hidden', state.resolution !== 'custom');
+  $('resW').value = String(state.customRes.w);
+  $('resH').value = String(state.customRes.h);
   $('split').value = String(Math.round(state.split * 100));
   $('splitLabel').textContent = `${Math.round(state.split * 100)}% / ${100 - Math.round(state.split * 100)}%`;
   $('fontSize').value = String(st.size);
@@ -737,7 +1051,24 @@ function onStyleChanged() {
 }
 
 function setupControls() {
-  $('resolution').addEventListener('change', (e) => { state.resolution = e.target.value; saveSettings(); layoutPreview(); });
+  $('resolution').addEventListener('change', (e) => { state.resolution = e.target.value; syncControlsFromState(); saveSettings(); layoutPreview(); });
+  const onCustomRes = () => {
+    state.customRes = sanitizeRes($('resW').value, $('resH').value);
+    syncControlsFromState();
+    saveSettings();
+    layoutPreview();
+  };
+  $('resW').addEventListener('change', onCustomRes);
+  $('resH').addEventListener('change', onCustomRes);
+
+  $('bottomStart').addEventListener('input', (e) => {
+    state.bottomStart = Number(e.target.value) || 0;
+    updateTrimUI();
+    if (hasBottom()) {
+      if (hasTop()) syncBottom(true);
+      else vBot.currentTime = state.bottomStart;
+    }
+  });
 
   $('split').addEventListener('input', (e) => {
     state.split = Number(e.target.value) / 100;
@@ -871,10 +1202,13 @@ async function startRender() {
     const d = await apiJson('/api/render', {
       top_id: state.top.fileId,
       bottom_id: state.bottom.fileId,
-      resolution: state.resolution,
+      resolution: resString(),
       split: state.split,
       trim_start: state.trimStart,
       trim_end: state.trimEnd > state.trimStart ? state.trimEnd : null,
+      bottom_start: state.bottomStart,
+      top_frame: state.frame.top,
+      bottom_frame: state.frame.bottom,
       words,
       style: state.style,
       subtitles_enabled: state.subsEnabled,
@@ -935,6 +1269,8 @@ function init() {
   setupControls();
   setupWordList();
   setupPlayer();
+  setupFraming();
+  syncFrameControls();
   rebuildChunks();
   renderWordList();
   layoutPreview();

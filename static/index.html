@@ -96,18 +96,81 @@
       <div class="panel">
         <div class="panel-title">Формат</div>
         <div class="label">Разрешение</div>
-        <select id="resolution" class="field mb-4">
+        <select id="resolution" class="field mb-2">
           <option value="1080x1920">1080 × 1920 · 9:16</option>
           <option value="720x1280">720 × 1280 · 9:16</option>
+          <option value="1080x1350">1080 × 1350 · 4:5</option>
           <option value="1080x1080">1080 × 1080 · 1:1</option>
+          <option value="1920x1080">1920 × 1080 · 16:9</option>
+          <option value="custom">Своё разрешение…</option>
         </select>
+        <div id="customRes" class="hidden grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 mb-2">
+          <input id="resW" type="number" min="240" max="4096" step="2" value="1080" class="field tabular-nums" title="Ширина, px" />
+          <span class="text-zinc-500 text-xs">×</span>
+          <input id="resH" type="number" min="240" max="4096" step="2" value="1920" class="field tabular-nums" title="Высота, px" />
+        </div>
+        <div class="mb-4"></div>
         <div class="label"><span>Пропорции экрана</span><span id="splitLabel" class="text-zinc-300 tabular-nums">50% / 50%</span></div>
         <input id="split" type="range" min="20" max="80" step="1" value="50" />
         <div class="flex justify-between text-[10px] text-zinc-600 mt-1"><span>верх меньше</span><button id="splitReset" class="hover:text-zinc-300">50/50</button><span>верх больше</span></div>
       </div>
 
       <div class="panel">
-        <div class="panel-title">Обрезка верхнего видео</div>
+        <div class="panel-title"><span>Кадрирование</span><button id="frameReset" class="normal-case tracking-normal font-normal text-zinc-500 hover:text-zinc-200">сбросить</button></div>
+        <div id="frameTabs" class="grid grid-cols-2 gap-1 p-1 rounded-md bg-[#151922] border border-white/10 mb-3 text-xs">
+          <button data-tab="top" class="rounded py-1.5">▲ Верхнее</button>
+          <button data-tab="bottom" class="rounded py-1.5">▼ Нижнее</button>
+        </div>
+        <div class="label">Режим</div>
+        <div id="frameMode" class="grid grid-cols-2 gap-1 p-1 rounded-md bg-[#151922] border border-white/10 mb-3 text-xs">
+          <button data-mode="cover" class="rounded py-1.5" title="Видео заполняет всю половину, лишнее обрезается">Заполнить</button>
+          <button data-mode="contain" class="rounded py-1.5" title="Видео видно целиком, по краям — поля">Вписать целиком</button>
+        </div>
+        <div class="label"><span>Масштаб</span><span id="frameZoomVal" class="text-zinc-300 tabular-nums">100%</span></div>
+        <input id="frameZoom" type="range" min="50" max="400" step="1" value="100" class="mb-3" />
+        <div class="label"><span>Сдвиг по горизонтали</span><span id="frameXVal" class="text-zinc-300 tabular-nums">50%</span></div>
+        <input id="frameX" type="range" min="0" max="100" step="0.5" value="50" class="mb-3" />
+        <div class="label"><span>Сдвиг по вертикали</span><span id="frameYVal" class="text-zinc-300 tabular-nums">50%</span></div>
+        <input id="frameY" type="range" min="0" max="100" step="0.5" value="50" class="mb-3" />
+        <div class="label">Пустые поля</div>
+        <div id="frameBg" class="grid grid-cols-2 gap-1 p-1 rounded-md bg-[#151922] border border-white/10 mb-3 text-xs">
+          <button data-bg="blur" class="rounded py-1.5">Размытие</button>
+          <button data-bg="black" class="rounded py-1.5">Чёрные</button>
+        </div>
+
+        <div class="pt-3 border-t border-white/5">
+          <div class="label mb-2">
+            <span class="text-zinc-300 font-medium">Обрезка краёв видео</span>
+            <button id="cropReset" class="text-[11px] text-zinc-500 hover:text-zinc-200">сброс</button>
+          </div>
+          <div class="grid grid-cols-2 gap-x-3 gap-y-2">
+            <div>
+              <div class="label"><span>Слева</span><span id="cropLeftVal" class="text-zinc-300 tabular-nums">0%</span></div>
+              <input id="cropLeft" type="range" min="0" max="85" step="0.5" value="0" />
+            </div>
+            <div>
+              <div class="label"><span>Справа</span><span id="cropRightVal" class="text-zinc-300 tabular-nums">0%</span></div>
+              <input id="cropRight" type="range" min="0" max="85" step="0.5" value="0" />
+            </div>
+            <div>
+              <div class="label"><span>Сверху</span><span id="cropTopVal" class="text-zinc-300 tabular-nums">0%</span></div>
+              <input id="cropTop" type="range" min="0" max="85" step="0.5" value="0" />
+            </div>
+            <div>
+              <div class="label"><span>Снизу</span><span id="cropBottomVal" class="text-zinc-300 tabular-nums">0%</span></div>
+              <input id="cropBottom" type="range" min="0" max="85" step="0.5" value="0" />
+            </div>
+          </div>
+        </div>
+
+        <div id="frameInfo" class="text-[11px] text-zinc-500 mt-2.5 leading-relaxed"></div>
+        <div class="text-[10px] text-zinc-600 mt-1 leading-relaxed">
+          В превью: <span class="text-zinc-400">тяните видео мышью</span> — сдвиг, <span class="text-zinc-400">колесо</span> — масштаб, двойной клик — сброс.
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-title">Обрезка по времени</div>
         <div class="grid grid-cols-2 gap-2">
           <div>
             <div class="label">Старт, сек</div>
@@ -125,6 +188,9 @@
           </div>
         </div>
         <div id="clipInfo" class="text-[11px] text-zinc-500 mt-2">Загрузите верхнее видео</div>
+        <div class="label mt-3"><span>Старт нижнего видео</span><span id="bottomStartVal" class="text-zinc-300 tabular-nums">00:00.0</span></div>
+        <input id="bottomStart" type="range" min="0" max="0" step="0.1" value="0" disabled />
+        <div class="text-[10px] text-zinc-600 mt-1">С какого момента начнётся нижнее видео (по кругу, если короче).</div>
       </div>
 
       <div class="panel">
@@ -179,13 +245,19 @@
     <!-- ============================ CENTER ============================ -->
     <section class="flex flex-col min-w-0 min-h-0 bg-[#07080b]">
       <div id="stage" class="flex-1 min-h-0 flex items-center justify-center checker">
-        <div id="canvas" class="relative bg-black shadow-2xl shadow-black ring-1 ring-white/10 overflow-hidden rounded-md" style="width:270px;height:480px">
+        <div id="canvas" class="relative bg-black shadow-2xl shadow-black ring-1 ring-white/10 overflow-hidden rounded-md cursor-grab touch-none" style="width:270px;height:480px">
           <div id="paneTop" class="absolute left-0 right-0 top-0 overflow-hidden bg-[#141823]" style="height:50%">
-            <video id="vTop" playsinline preload="auto" class="w-full h-full object-cover"></video>
+            <video id="vTopBg" muted playsinline preload="auto" class="absolute inset-0 w-full h-full object-cover pointer-events-none" style="display:none;filter:blur(14px) brightness(.85);transform:scale(1.15)"></video>
+            <div id="vTopClip" class="absolute left-0 top-0 w-full h-full overflow-hidden pointer-events-none">
+              <video id="vTop" playsinline preload="auto" class="absolute left-0 top-0 max-w-none pointer-events-none" style="width:100%;height:100%;object-fit:cover"></video>
+            </div>
             <div id="topPlaceholder" class="absolute inset-0 grid place-items-center text-zinc-600 text-xs pointer-events-none">ВЕРХНЕЕ ВИДЕО</div>
           </div>
           <div id="paneBot" class="absolute left-0 right-0 bottom-0 overflow-hidden bg-[#10131b]" style="height:50%">
-            <video id="vBot" muted loop playsinline preload="auto" class="w-full h-full object-cover"></video>
+            <video id="vBotBg" muted playsinline preload="auto" class="absolute inset-0 w-full h-full object-cover pointer-events-none" style="display:none;filter:blur(14px) brightness(.85);transform:scale(1.15)"></video>
+            <div id="vBotClip" class="absolute left-0 top-0 w-full h-full overflow-hidden pointer-events-none">
+              <video id="vBot" muted loop playsinline preload="auto" class="absolute left-0 top-0 max-w-none pointer-events-none" style="width:100%;height:100%;object-fit:cover"></video>
+            </div>
             <div id="bottomPlaceholder" class="absolute inset-0 grid place-items-center text-zinc-600 text-xs pointer-events-none">НИЖНЕЕ ВИДЕО</div>
           </div>
           <div id="seam" class="absolute left-0 right-0 h-px bg-white/10 pointer-events-none" style="top:50%"></div>
